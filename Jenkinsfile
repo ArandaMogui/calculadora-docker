@@ -73,6 +73,7 @@ pipeline {
                     echo "POSTGRES_DB=${POSTGRES_DB}" >> .env
                     echo "DB_HOST=${DB_HOST}" >> .env
                     echo "PORT=5000" >> .env
+                    echo "POSTGRES_HOST_PORT=15432" >> .env
 
                     # Construccion y verificacion de los dos contenedores (calculator-app y db)
                     docker compose build --no-cache
@@ -129,21 +130,21 @@ pipeline {
     }
 
     post {
+        failure {
+            echo '[FALLO] El pipeline fallo en alguna etapa. Inspeccionar logs de diagnostico.'
+            sh '''
+                if [ -f .env ]; then docker compose logs --tail=30 || true; fi
+            '''
+        }
+        success {
+            echo '[EXITO] El pipeline de Jenkins finalizo exitosamente. Integracion Continua validada.'
+        }
         always {
             echo 'Limpiando ambiente de prueba y liberando recursos de contenedores...'
             sh '''
                 docker compose down || true
                 rm -f .env
                 rm -rf .venv_ci
-            '''
-        }
-        success {
-            echo '[EXITO] El pipeline de Jenkins finalizo exitosamente. Integracion Continua validada.'
-        }
-        failure {
-            echo '[FALLO] El pipeline fallo en alguna etapa. Inspeccionar logs de diagnostico.'
-            sh '''
-                docker compose logs || true
             '''
         }
     }
