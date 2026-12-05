@@ -29,7 +29,7 @@ La infraestructura se encuentra declarada completamente como código mediante **
 | Hito / Entrega | Semana | Estado | Tecnologías y Alcance Logrado |
 |---|---|:---:|---|
 | **Entrega 1: Docker con Dos Contenedores Comunicados** | Semana 3 | ✅ **COMPLETADA**<br>*(10/Nov/2026)* | • Repositorio GitHub estructurado.<br>• Contenedor 1 (`calculator-app`): Python 3.12.7-slim + Flask 3.1.1.<br>• Contenedor 2 (`calculator-db`): PostgreSQL 16.6.<br>• Red personalizada bridge `calculator-network`.<br>• Comunicación obligatoria por nombre de servicio (`DB_HOST=db`).<br>• Transacción real de ida y vuelta (`POST /calculate`).<br>• Volumen nominal persistente `postgres-data`.<br>• Seguridad: `.env`, `.env.example`, `.dockerignore`.<br>• Pipeline inicial en GitHub Actions (`docker-build.yml`).<br>• Informe formal en Normas APA 7 con evidencias. |
-| **Entrega 2: Implementación de Jenkins como Gestor de Operaciones** | Semana 5 | ✅ **COMPLETADA**<br>*(24/Nov/2026)* | • Servidor **Jenkins LTS** (`jenkins/jenkins:lts-jdk21`) contenerizado con `Dockerfile.jenkins` y `docker-compose.jenkins.yml`, volumen persistente `jenkins_home` y *Docker Socket Binding* (`/var/run/docker.sock`).<br>• **Credenciales seguras** en el almacén nativo de Jenkins (`postgres-db-credentials` vía *Credentials Binding*, nunca quemadas en código).<br>• **Pipeline Declarativo como Código (`Jenkinsfile`)** con etapas de Checkout, Linter, Pruebas Unitarias, Build de Contenedores, Integración Multi-Contenedor y bloque `post`.<br>• **Disparo automático desde GitHub** mediante `githubPush()` y `pollSCM('H/5 * * * *')`.<br>• Suite de **11 pruebas unitarias** (`tests/test_calculadora.py` con `pytest` + reporte **JUnit XML**) y análisis estático con `flake8`.<br>• Construcción y verificación de **ambos servicios** (`calculator-app` y `postgres:16.6`) y prueba de integración real por nombre de servicio `db`.<br>• Evidencia del ciclo **Fail-Fast** (Build #1 fallido en rojo ➔ Build #2 corregido en verde) con **14 figuras APA 7** e informe final en PDF/DOCX. |
+| **Entrega 2: Implementación de Jenkins como Gestor de Operaciones** | Semana 5 | ✅ **COMPLETADA**<br>*(Dic/2026)* | • Servidor **Jenkins 2.580.3 LTS** (`jenkins/jenkins:lts-jdk21`) contenerizado con `Dockerfile.jenkins` y `docker-compose.jenkins.yml`, volumen persistente `jenkins_home_data` y *Docker Socket Binding* (`/var/run/docker.sock`).<br>• **Credenciales seguras** en el almacén nativo de Jenkins (`postgres-db-credentials` vía *Credentials Binding*, nunca quemadas en código).<br>• **Pipeline Declarativo como Código (`Jenkinsfile`)** con etapas de Checkout, Linter, Pruebas Unitarias, Build de Contenedores, Integración Multi-Contenedor y bloque `post`.<br>• **Disparo automático desde GitHub** mediante `githubPush()` y `pollSCM('H/2 * * * *')`.<br>• Suite de **11 pruebas unitarias** (`tests/test_calculadora.py` con `pytest` + reporte **JUnit XML**) y análisis estático con `flake8`.<br>• Construcción y verificación de **ambos servicios** (`calculator-app` y `postgres:16.6`) y prueba de integración real por nombre de servicio `db`.<br>• Evidencia real del ciclo de fallo y corrección (**Build #1 fallido en etapa 5** por conflicto de puerto 5432 ➔ **Build #2 exitoso en 33 s** tras commit `5e5a006`) con **13 capturas reales + diagrama de flujo (14 figuras APA 7)** e informe final en DOCX/PDF. |
 | **Entrega 3 y Sustentación: Integración Continua Integral** | Semanas 7 y 8 | ⚪ **PLANIFICADA** | • Integración continua ampliada y observabilidad de despliegues.<br>• Monitoreo, trazabilidad de fallos e historial consolidado.<br>• Documento final integrado y defensa técnica (Sustentación oral). |
 
 ---
@@ -63,7 +63,7 @@ La infraestructura se encuentra declarada completamente como código mediante **
 
 ## 🔄 4. Pipeline de Integración Continua con Jenkins
 
-El archivo [`Jenkinsfile`](./Jenkinsfile) gobierna el ciclo de vida del código y se dispara automáticamente ante cada `push` en GitHub mediante **Webhook (`githubPush()`)** y **Sondeo SCM (`pollSCM('H/5 * * * *')`)**:
+El archivo [`Jenkinsfile`](./Jenkinsfile) gobierna el ciclo de vida del código y se dispara automáticamente ante cada `push` en GitHub mediante **Webhook (`githubPush()`)** y **Sondeo SCM (`pollSCM('H/2 * * * *')`)**:
 
 ```
 ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
@@ -82,10 +82,10 @@ El archivo [`Jenkinsfile`](./Jenkinsfile) gobierna el ciclo de vida del código 
 
 1. **Checkout de Código:** Descarga la revisión disparada por Webhook/Poll SCM y registra el hash y mensaje del commit.
 2. **Análisis Estático (Flake8):** Audita calidad y estilo PEP 8 (`--max-line-length=120`), aplicando *Fail-Fast* ante cualquier infracción.
-3. **Pruebas Unitarias (Pytest + JUnit):** Ejecuta las **11 pruebas unitarias** en `tests/test_calculadora.py` y publica los resultados XML en Jenkins mediante el plugin JUnit. Si falla una aserción (ej. Build #1), el pipeline aborta de inmediato.
+3. **Pruebas Unitarias (Pytest + JUnit):** Ejecuta las **11 pruebas unitarias** en `tests/test_calculadora.py` y publica los resultados XML en Jenkins mediante el plugin JUnit. Si falla cualquier prueba, el pipeline aborta de inmediato.
 4. **Build de Contenedores (Entrega 1):** Genera dinámicamente `.env` a partir de las credenciales cifradas de Jenkins (`DB_CREDS = credentials('postgres-db-credentials')`) y construye/verifica las imágenes de ambos servicios (`docker compose build --no-cache` y `docker compose pull db`).
-5. **Pruebas de Integración Multi-Contenedor:** Levanta ambos servicios con `docker compose up -d`, realiza una transacción real `POST /calculate` (`25 + 75 = 100.0`) y verifica la persistencia física en PostgreSQL usando el nombre de servicio **`db`**.
-6. **Bloque `post`:** Ejecuta limpieza obligatoria (`docker compose down -v`, eliminación de `.env` y `.venv_ci`) y emite diagnóstico en `success` o `failure`.
+5. **Pruebas de Integración Multi-Contenedor:** Levanta ambos servicios con `docker compose up -d` (usando `POSTGRES_HOST_PORT=15432` para evitar colisiones con el puerto 5432 local), realiza una transacción real `POST /calculate` (`25 + 75 = 100.0`) y verifica la persistencia física en PostgreSQL usando el nombre de servicio **`db`**.
+6. **Bloque `post`:** Ejecuta limpieza obligatoria (`docker compose down`, eliminación de `.env` y `.venv_ci`) y emite diagnóstico en `success` o `failure`.
 
 ---
 
@@ -103,7 +103,7 @@ calculadora-docker/
 │   ├── __init__.py
 │   └── test_calculadora.py        # 11 pruebas unitarias (lógica aritmética + endpoints Flask)
 │
-├── evidencias/                    # Evidencias visuales de Entrega 1 (E01-E09) y Entrega 2 (E10-E24)
+├── evidencias/                    # Evidencias reales de Entrega 1 (E01-E09) y Entrega 2 (E10-E23)
 │
 ├── .dockerignore                  # Exclusión de archivos innecesarios en la imagen Docker
 ├── .env.example                   # Plantilla de variables de entorno (sin secretos reales)
@@ -112,6 +112,8 @@ calculadora-docker/
 ├── docker-compose.jenkins.yml     # Orquestación del servidor local Jenkins CI con volumen y socket
 ├── Dockerfile                     # Construcción de la imagen calculator-app (python:3.12.7-slim)
 ├── Dockerfile.jenkins             # Imagen Jenkins LTS (JDK 21) + Docker CLI + Compose + Python 3
+├── Entrega proyecto 1_ Docker con dos contenedores comunicados.docx
+├── Entrega proyecto 2_ Implementacion de Jenkins como gestor de operaciones.docx
 ├── Jenkinsfile                    # Pipeline declarativo CI/CD (credenciales, triggers, stages y post)
 ├── requirements-dev.txt           # Dependencias de pruebas y calidad (pytest 8.3.4, flake8 7.1.1)
 └── README.md                      # Documentación integral del proyecto
