@@ -6,13 +6,10 @@ pipeline {
         DB_NAME     = "calculator-db"
         POSTGRES_DB = "calculadora"
         DB_HOST     = "db"
-        // Seguridad: Credenciales inyectadas desde el gestor nativo de Jenkins (Credentials Binding)
-        // Nunca escritas en texto plano en el codigo ni en el repositorio
         DB_CREDS    = credentials('postgres-db-credentials')
     }
 
     triggers {
-        // Disparo automatico ante cambios en GitHub (Webhook y Poll SCM cada 2 minutos)
         githubPush()
         pollSCM('H/2 * * * *')
     }
@@ -63,22 +60,25 @@ pipeline {
             }
         }
 
-        stage('4. Build de Contenedores de la Entrega 1') {
+        stage('4. Build y Etiquetado de Contenedores') {
             steps {
-                echo 'Compilando y verificando imagenes Docker de los dos servicios (Entrega 1)...'
+                echo 'Compilando y etiquetando ambas imagenes Docker (calculator-app y db)...'
                 sh '''
-                    # Generacion dinamica y segura del entorno desde credenciales de Jenkins
+                    GIT_SHORT=$(git rev-parse --short HEAD)
+                    IMAGE_TAG="build-${BUILD_NUMBER}-${GIT_SHORT}"
+
                     echo "POSTGRES_USER=${DB_CREDS_USR}" > .env
                     echo "POSTGRES_PASSWORD=${DB_CREDS_PSW}" >> .env
                     echo "POSTGRES_DB=${POSTGRES_DB}" >> .env
                     echo "DB_HOST=${DB_HOST}" >> .env
                     echo "PORT=5000" >> .env
                     echo "POSTGRES_HOST_PORT=15432" >> .env
+                    echo "DOCKER_USER=jdosorioworks" >> .env
+                    echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
 
-                    # Construccion y verificacion de los dos contenedores (calculator-app y db)
                     docker compose build --no-cache
-                    docker compose pull db
-                    docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | grep -E "calculadora|postgres" || true
+                    echo "=== Imagenes construidas y etiquetadas (${IMAGE_TAG}) ==="
+                    docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | grep "calculadora-" || true
                 '''
             }
         }
@@ -87,14 +87,10 @@ pipeline {
             steps {
                 echo 'Levantando ambiente multi-contenedor (Flask + PostgreSQL en red bridge)...'
                 sh '''
-                    # Asegurar existencia de volumen persistente externo
                     docker volume create postgres-data || true
-
-                    # Iniciar servicios en segundo plano
                     docker compose up -d
                     docker compose ps
 
-                    # Esperar disponibilidad del servicio web dentro del contenedor calculator-app
                     echo "Esperando que calculator-app responda en el puerto 5000..."
                     READY=0
                     for i in $(seq 1 30); do
@@ -111,19 +107,15 @@ pipeline {
                         exit 1
                     fi
 
-                    # Prueba de transaccion real ida y vuelta: POST /calculate -> PostgreSQL (host: db)
                     echo "Ejecutando transaccion de prueba POST /calculate..."
                     RESPONSE=$(docker compose exec -T calculator-app python -c "import urllib.request, json; req = urllib.request.Request('http://localhost:5000/calculate', data=json.dumps({'numero1': 25, 'numero2': 75, 'operacion': 'suma'}).encode(), headers={'Content-Type': 'application/json'}); print(urllib.request.urlopen(req).read().decode())")
 
                     echo "Respuesta recibida: $RESPONSE"
+                    echo "$RESPONSE" | grep -Eq '"resultado":\s*100(\.0)?'
+                    echo "$RESPONSE" | grep -Eq '"guardado_en":\s*"db"'
 
-                    # Validar resultado aritmetico y origen del almacenamiento (nombre de servicio db)
-                    echo "$RESPONSE" | grep -q '"resultado":100' || echo "$RESPONSE" | grep -q '"resultado": 100'
-                    echo "$RESPONSE" | grep -q '"guardado_en":"db"' || echo "$RESPONSE" | grep -q '"guardado_en": "db"'
-
-                    # Validar persistencia real en PostgreSQL usando el nombre de servicio 'db'
                     echo "Consultando tabla operaciones directamente en PostgreSQL..."
-                    docker compose exec -T db psql -U ${DB_CREDS_USR} -d ${POSTGRES_DB} -c "SELECT id, numero1, numero2, operacion, resultado, fecha FROM operaciones ORDER BY id DESC LIMIT 1;"
+                    docker compose exec -T db psql -U ${DB_CREDS_USR} -d${POSTGRES_DB} -c "SELECT id, numero1, numero2, operacion, resultado, fecha FROM operaciones ORDER BY id DESC LIMIT 1;"
                 '''
             }
         }

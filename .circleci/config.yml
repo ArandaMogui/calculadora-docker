@@ -23,7 +23,7 @@ jobs:
       - run:
           name: 2. Construir y etiquetar las 2 imagenes Docker
           command: |
-            export DOCKER_USER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
+            export DOCKER_USER=$(echo "${DOCKERHUB_USERNAME:-jdosorioworks}" | tr '[:upper:]' '[:lower:]')
             export SHORT_SHA=${CIRCLE_SHA1:0:7}
             export IMAGE_TAG="cci-${CIRCLE_BUILD_NUM}-${SHORT_SHA}"
             cp .env.example .env
@@ -57,7 +57,7 @@ jobs:
       - run:
           name: 4. Publicar imagenes en Docker Hub (rama main)
           command: |
-            if [ "${CIRCLE_BRANCH}" = "main" ]; then
+            if [ "${CIRCLE_BRANCH}" = "main" ] && [ -n "${DOCKERHUB_USERNAME}" ] && [ -n "${DOCKERHUB_TOKEN}" ]; then
               export DOCKER_USER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
               export SHORT_SHA=${CIRCLE_SHA1:0:7}
               export IMAGE_TAG="cci-${CIRCLE_BUILD_NUM}-${SHORT_SHA}"
@@ -70,6 +70,8 @@ jobs:
               docker push "${DOCKER_USER}/calculadora-db:${IMAGE_TAG}"
               docker tag "${DOCKER_USER}/calculadora-db:${IMAGE_TAG}" "${DOCKER_USER}/calculadora-db:latest"
               docker push "${DOCKER_USER}/calculadora-db:latest"
+            else
+              echo "Omitiendo push a Docker Hub (rama distinta de main o faltan variables)."
             fi
 
 workflows:
