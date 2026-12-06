@@ -1,0 +1,79 @@
+version: 2.1
+
+jobs:
+  test-build-and-publish:
+    machine:
+      image: ubuntu-2404:current
+    steps:
+      - checkout
+
+      - run:
+          name: 1. Calidad (Flake8) y Pruebas Unitarias (Pytest)
+          command: |
+            python3 -m venv .venv_cci
+            . .venv_cci/bin/activate
+            pip install --quiet --upgrade pip
+            pip install --quiet -r requirements-dev.txt
+            flake8 app/ tests/ --max-line-length=120 --statistics
+            mkdir -p reports
+            python -m pytest tests/ -v --junitxml=reports/junit-circleci.xml
+
+      - store_test_results:
+          path: reports
+
+      - run:
+          name: 2. Construir y etiquetar las 2 imagenes Docker
+          command: |
+            export DOCKER_USER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
+            export SHORT_SHA=${CIRCLE_SHA1:0:7}
+            export IMAGE_TAG="cci-${CIRCLE_BUILD_NUM}-${SHORT_SHA}"
+            cp .env.example .env
+            echo "DOCKER_USER=${DOCKER_USER}" >> .env
+            echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
+            docker compose build --no-cache
+            docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | grep "calculadora-"
+
+      - run:
+          name: 3. Prueba de integracion (Flask + PostgreSQL)
+          command: |
+            docker volume create postgres-data || true
+            docker compose up -d
+            for i in $(seq 1 30); do
+              if curl -fsS http://localhost:5000/ > /dev/null; then
+                echo "Aplicacion Flask lista en intento $i"
+                break
+              fi
+              sleep 2
+            done
+            RESPONSE=$(curl -fsS -X POST http://localhost:5000/calculate \
+              -H "Content-Type: application/json" \
+              -d '{"numero1":40,"numero2":60,"operacion":"suma"}')
+            echo "Respuesta: $RESPONSE"
+            echo "$RESPONSE" | grep -Eq '"resultado":\s*100(\.0)?'
+            echo "$RESPONSE" | grep -Eq '"guardado_en":\s*"db"'
+            docker compose exec -T db psql -U admin -d calculadora \
+              -c "SELECT id, numero1, numero2, operacion, resultado FROM operaciones ORDER BY id DESC LIMIT 3;"
+            docker compose down
+
+      - run:
+          name: 4. Publicar imagenes en Docker Hub (rama main)
+          command: |
+            if [ "${CIRCLE_BRANCH}" = "main" ]; then
+              export DOCKER_USER=$(echo "${DOCKERHUB_USERNAME}" | tr '[:upper:]' '[:lower:]')
+              export SHORT_SHA=${CIRCLE_SHA1:0:7}
+              export IMAGE_TAG="cci-${CIRCLE_BUILD_NUM}-${SHORT_SHA}"
+              echo "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
+
+              docker push "${DOCKER_USER}/calculadora-app:${IMAGE_TAG}"
+              docker tag "${DOCKER_USER}/calculadora-app:${IMAGE_TAG}" "${DOCKER_USER}/calculadora-app:latest"
+              docker push "${DOCKER_USER}/calculadora-app:latest"
+
+              docker push "${DOCKER_USER}/calculadora-db:${IMAGE_TAG}"
+              docker tag "${DOCKER_USER}/calculadora-db:${IMAGE_TAG}" "${DOCKER_USER}/calculadora-db:latest"
+              docker push "${DOCKER_USER}/calculadora-db:latest"
+            fi
+
+workflows:
+  ci-cd-calculadora:
+    jobs:
+      - test-build-and-publish
