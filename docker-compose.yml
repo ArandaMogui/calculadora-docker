@@ -4,6 +4,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: ${DOCKER_USER:-arandamogui}/calculadora-app:${IMAGE_TAG:-latest}
 
     container_name: calculator-app
 
@@ -24,7 +25,10 @@ services:
       - calculator-network
 
   db:
-    image: postgres:16.6
+    build:
+      context: .
+      dockerfile: Dockerfile.db
+    image: ${DOCKER_USER:-arandamogui}/calculadora-db:${IMAGE_TAG:-latest}
 
     container_name: calculator-db
 
