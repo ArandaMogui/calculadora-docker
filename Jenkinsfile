@@ -78,7 +78,7 @@ pipeline {
 
                     docker compose build --no-cache
                     echo "=== Imagenes construidas y etiquetadas (${IMAGE_TAG}) ==="
-                    docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | grep "calculadora-" || true
+                    docker images | grep "calculadora-" || true
                 '''
             }
         }
@@ -111,11 +111,11 @@ pipeline {
                     RESPONSE=$(docker compose exec -T calculator-app python -c "import urllib.request, json; req = urllib.request.Request('http://localhost:5000/calculate', data=json.dumps({'numero1': 25, 'numero2': 75, 'operacion': 'suma'}).encode(), headers={'Content-Type': 'application/json'}); print(urllib.request.urlopen(req).read().decode())")
 
                     echo "Respuesta recibida: $RESPONSE"
-                    echo "$RESPONSE" | grep -Eq '"resultado":\s*100(\.0)?'
-                    echo "$RESPONSE" | grep -Eq '"guardado_en":\s*"db"'
+                    echo "$RESPONSE" | grep -q '"resultado":100' || echo "$RESPONSE" | grep -q '"resultado": 100'
+                    echo "$RESPONSE" | grep -q '"guardado_en":"db"' || echo "$RESPONSE" | grep -q '"guardado_en": "db"'
 
                     echo "Consultando tabla operaciones directamente en PostgreSQL..."
-                    docker compose exec -T db psql -U ${DB_CREDS_USR} -d${POSTGRES_DB} -c "SELECT id, numero1, numero2, operacion, resultado, fecha FROM operaciones ORDER BY id DESC LIMIT 1;"
+                    docker compose exec -T db psql -U ${DB_CREDS_USR} -d ${POSTGRES_DB} -c "SELECT id, numero1, numero2, operacion, resultado, fecha FROM operaciones ORDER BY id DESC LIMIT 1;"
                 '''
             }
         }
