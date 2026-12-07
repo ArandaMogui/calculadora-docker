@@ -64,7 +64,7 @@ def procesar_calculo(numero1, numero2, operacion):
     op = str(operacion).lower().strip()
 
     if op == "suma":
-        return numero1 + numero2
+        return numero1 - numero2
     elif op == "resta":
         return numero1 - numero2
     elif op == "multiplicacion":
