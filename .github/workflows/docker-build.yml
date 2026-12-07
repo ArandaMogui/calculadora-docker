@@ -1,62 +1,90 @@
-name: CI - Calculadora Docker
+name: CI - Calculadora Docker (GitHub Actions)
 
 on:
   push:
     branches:
       - main
       - master
-
+      - "feature/**"
+      - "docs/**"
   pull_request:
     branches:
       - main
       - master
 
 jobs:
-  docker-build:
-    name: Construir y probar contenedores
+  lint-and-unit-tests:
+    name: 1. Calidad (Flake8) y Pruebas Unitarias (Pytest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar codigo
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias de desarrollo
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Analisis estatico con Flake8
+        run: flake8 app/ tests/ --max-line-length=120 --statistics
+
+      - name: Ejecutar pruebas unitarias con Pytest
+        run: |
+          mkdir -p reports
+          python -m pytest tests/ -v --junitxml=reports/junit-gh-actions.xml
+
+      - name: Subir reporte JUnit como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-junit-github-actions
+          path: reports/junit-gh-actions.xml
+
+  build-and-integration:
+    name: 2. Build, Etiquetado e Integracion Multi-Contenedor
+    needs: lint-and-unit-tests
     runs-on: ubuntu-latest
 
     permissions:
       contents: read
 
     steps:
-      # 1. Descargar el repositorio
       - name: Descargar codigo
         uses: actions/checkout@v4
 
-      # 2. Preparar Docker Buildx
       - name: Configurar Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # 3. Crear archivo de entorno de prueba
-      - name: Configurar variables de entorno
-        run: cp .env.example .env
+      - name: Configurar variables de entorno y etiqueta por build/commit
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_TAG="gha-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          cp .env.example .env
+          echo "DOCKER_USER=jdosorioworks" >> .env
+          echo "IMAGE_TAG=${IMAGE_TAG}" >> .env
+          echo "Etiqueta generada: ${IMAGE_TAG}"
 
-      # 4. Validar Docker Compose
       - name: Validar Docker Compose
         run: docker compose config --quiet
 
-      # 5. Construir imagen de la aplicacion
-      - name: Construir imagen Python
-        run: docker compose build calculator-app
+      - name: Construir y etiquetar ambas imagenes (calculator-app y db)
+        run: |
+          docker compose build --no-cache
+          docker images --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}" | grep "calculadora-"
 
-      # 6. Descargar imagen PostgreSQL
-      - name: Descargar imagen PostgreSQL
-        run: docker compose pull db
-
-      # 7. Crear volumen persistente para CI
-      - name: Crear volumen de PostgreSQL
+      - name: Crear volumen persistente de PostgreSQL
         run: docker volume create postgres-data
 
-      # 8. Levantar los dos servicios
       - name: Iniciar contenedores
         run: docker compose up -d
 
-      # 9. Esperar a que Flask acepte conexiones.
-      #    "docker compose up -d" regresa en cuanto el contenedor arranca,
-      #    pero Flask tarda unos segundos en escuchar en el puerto 5000.
-      #    curl --retry por si solo NO reintenta cuando la conexion es
-      #    rechazada, por eso se usa un ciclo explicito.
       - name: Esperar a la aplicacion Flask
         run: |
           for i in $(seq 1 30); do
@@ -64,16 +92,13 @@ jobs:
               echo "Aplicacion Flask disponible (intento $i)"
               exit 0
             fi
-
             echo "Intento $i/30: Flask aun no responde, esperando..."
             sleep 2
           done
-
           echo "::error::Flask no respondio en localhost:5000 despues de 60 segundos"
           exit 1
 
-      # 10. Probar la calculadora y su conexion con PostgreSQL
-      - name: Probar calculadora y PostgreSQL
+      - name: Probar calculadora (POST /calculate) y PostgreSQL
         run: |
           RESPONSE=$(curl -fsS \
             --retry 5 \
@@ -84,35 +109,25 @@ jobs:
             -d '{"numero1":20,"numero2":30,"operacion":"suma"}')
 
           echo "Respuesta: $RESPONSE"
+          echo "$RESPONSE" | grep -Eq '"resultado":\s*50(\.0)?'
+          echo "$RESPONSE" | grep -Eq '"guardado_en":\s*"db"'
 
-          echo "$RESPONSE" | grep -q '"resultado":50'
-          echo "$RESPONSE" | grep -q '"guardado_en":"db"'
-
-      # 11. Verificar el registro en PostgreSQL
-      - name: Verificar datos en PostgreSQL
+      - name: Verificar persistencia en PostgreSQL
         run: |
           docker compose exec -T db \
             psql -U admin -d calculadora \
-            -c "SELECT * FROM operaciones;"
+            -c "SELECT id, numero1, numero2, operacion, resultado, fecha FROM operaciones ORDER BY id DESC LIMIT 3;"
 
-      # 12. Mostrar los contenedores
-      - name: Verificar servicios
+      - name: Verificar estado de contenedores
         run: docker compose ps
 
-      # 13. Mostrar estado y logs si algo fallo
       - name: Diagnosticar errores de contenedores
         if: failure()
         run: |
-          echo "=== ESTADO DE CONTENEDORES ==="
           docker compose ps -a
-
-          echo "=== LOGS DE LA APLICACION ==="
           docker compose logs calculator-app
-
-          echo "=== LOGS DE POSTGRESQL ==="
           docker compose logs db
 
-      # 14. Limpiar los contenedores
       - name: Limpiar entorno
         if: always()
         run: docker compose down

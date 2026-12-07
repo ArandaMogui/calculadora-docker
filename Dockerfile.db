@@ -1,0 +1,5 @@
+FROM postgres:16.6
+
+LABEL project="calculadora-docker" \
+      service="calculator-db" \
+      maintainer="Equipo Integracion Continua - Poligran"
